@@ -79,6 +79,14 @@ echo Detected GPU: %GPU_TYPE% - installing with %GPU_ARGS%
 :: Install comfy
 comfy --workspace="%WORKSPACE%" --skip-prompt install %GPU_ARGS% --fast-deps || goto :error
 
+:: Pin the PyTorch backend for the custom node dependency batch resolve below.
+:: `comfy node install --uv-compile` runs ComfyUI-Manager's UnifiedDepResolver,
+:: which shells out to a plain `uv pip compile`. Without a backend, uv resolves
+:: bare `torch` requirements (several custom nodes have them) to the newest PyPI
+:: wheel - on Windows that is a CPU-only build, which replaces the CUDA torch
+:: installed above and breaks startup ("Torch not compiled with CUDA enabled").
+call :SetTorchBackend
+
 :: Install custom nodes
 if "%SKIP_NODES%"=="true" (
     echo Skipping custom node install.
@@ -95,6 +103,8 @@ if not defined NODE_ARGS (
 comfy node install --uv-compile --exit-on-fail %NODE_ARGS% || goto :error
 
 :after_nodes
+
+call :EnsureTorchBackend || goto :error
 
 if not exist "%WORKSPACE%\user\default\workflows" mkdir "%WORKSPACE%\user\default\workflows"
 if not exist "%COMMON%\output" mkdir "%COMMON%\output"
@@ -139,6 +149,58 @@ endlocal & exit /b 0
 :cle_fail
 endlocal
 exit /b 1
+
+:: SetTorchBackend - sets UV_TORCH_BACKEND so the custom node batch resolve uses
+:: the same PyTorch build as the core install. uv honours UV_TORCH_BACKEND for
+:: both `uv pip compile` and `uv pip install`. It is preferred to derive the tag
+:: from requirements.compiled (written by `comfy install --fast-deps` into the
+:: current directory) so it tracks whatever comfy-cli picked, falling back to
+:: sane defaults per GPU type.
+:SetTorchBackend
+set "UV_TORCH_BACKEND="
+
+if exist "%CD%\requirements.compiled" (
+    for /f "tokens=2 delims=+" %%A in ('findstr /b /c:"torch==" "%CD%\requirements.compiled"') do (
+        if not "%%A"=="" set "UV_TORCH_BACKEND=%%A"
+    )
+)
+
+if not defined UV_TORCH_BACKEND (
+    if /i "%GPU_ARGS%"=="--cpu" set "UV_TORCH_BACKEND=cpu"
+    if /i "%GPU_ARGS%"=="--nvidia" set "UV_TORCH_BACKEND=cu130"
+    if /i "%GPU_ARGS%"=="--amd" set "UV_TORCH_BACKEND=rocm7.2"
+)
+
+if defined UV_TORCH_BACKEND (
+    echo Using UV_TORCH_BACKEND=%UV_TORCH_BACKEND% for custom node dependency resolution.
+) else (
+    echo Warning: could not determine PyTorch backend for custom node dependency resolution.
+)
+exit /b 0
+
+:: EnsureTorchBackend - makes sure the custom node batch resolve did not replace
+:: the GPU PyTorch build with a CPU-only wheel; repairs it if it did.
+:EnsureTorchBackend
+if /i "%GPU_ARGS%"=="--cpu" exit /b 0
+if not defined UV_TORCH_BACKEND exit /b 0
+
+python -c "import torch,sys; sys.exit(0 if torch.version.cuda or torch.version.hip else 1)" >nul 2>&1
+if not errorlevel 1 exit /b 0
+
+echo.
+echo WARNING: the PyTorch GPU build was replaced during custom node installation.
+echo Reinstalling PyTorch with backend %UV_TORCH_BACKEND%...
+python -m uv pip install --python "%CONDA_PREFIX%\python.exe" --torch-backend "%UV_TORCH_BACKEND%" --reinstall torch torchvision || exit /b 1
+
+python -c "import torch,sys; sys.exit(0 if torch.version.cuda or torch.version.hip else 1)" >nul 2>&1
+if errorlevel 1 (
+    echo ERROR: could not restore the GPU PyTorch build. Run:
+    echo   python -m uv pip install --torch-backend %UV_TORCH_BACKEND% --reinstall torch torchvision
+    exit /b 1
+)
+
+echo PyTorch GPU build restored.
+exit /b 0
 
 :: DetectGPU - detects GPU type and sets GPU_TYPE and GPU_ARGS
 :DetectGPU
