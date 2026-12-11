@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -e
 
-export COMFY_DIR="/workspace/runpod-slim/ComfyUI"
+export COMFY_DIR="/workspace/comfy"
 export MODELS_DIR="${COMFY_DIR}/models"
 export WORKFLOW_DIR="${COMFY_DIR}/user/default/workflows"
 export MODEL_FAMILY="${MODEL_FAMILY:-moss}"
@@ -9,6 +9,10 @@ export MODEL_FAMILY="${MODEL_FAMILY:-moss}"
 GITHUB_RAW="https://raw.githubusercontent.com/patricksheedy/comfyui-cloud-configs/main"
 
 echo "Deploying ${MODEL_FAMILY}"
+
+if [ ! -d "${COMFY_DIR}/.git" ]; then
+  git clone https://github.com/comfyanonymous/ComfyUI.git "${COMFY_DIR}"
+fi
 
 cd "${COMFY_DIR}"
 git fetch origin master
