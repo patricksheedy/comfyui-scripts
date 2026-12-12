@@ -7,6 +7,7 @@ export WORKFLOW_DIR="${COMFY_DIR}/user/default/workflows"
 export MODEL_FAMILY="${MODEL_FAMILY:-minimax}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 hf_download() {
   local repo="$1"
@@ -37,14 +38,27 @@ hf_download() {
 
 echo "Deploying ${MODEL_FAMILY}"
 
-if [ ! -d "${COMFY_DIR}/.git" ]; then
-  git clone https://github.com/comfyanonymous/ComfyUI.git "${COMFY_DIR}"
+pip install comfy-cli --no-warn-script-location
+comfy --workspace="${COMFY_DIR}" --skip-prompt install --nvidia --skip-torch-or-directml --fast-deps
+
+NODES_FILE="${REPO_ROOT}/customnodes.txt"
+if [ -f "$NODES_FILE" ]; then
+  NODES=()
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    [ -z "$line" ] || [[ "$line" == \#* ]] && continue
+    NODES+=("$line")
+  done < "$NODES_FILE"
+
+  if [ "${#NODES[@]}" -gt 0 ]; then
+    comfy --workspace="${COMFY_DIR}" node install --uv-compile --exit-on-fail "${NODES[@]}"
+  fi
 fi
 
-cd "${COMFY_DIR}"
-git fetch origin master
-git reset --hard origin/master
-pip install -r requirements.txt --no-warn-script-location
+if [ -f "${REPO_ROOT}/config/rgthree_config.json" ] && [ -d "${COMFY_DIR}/custom_nodes/rgthree-comfy" ]; then
+  cp "${REPO_ROOT}/config/rgthree_config.json" "${COMFY_DIR}/custom_nodes/rgthree-comfy/"
+fi
 
 mkdir -p "${MODELS_DIR}/diffusion_models"
 mkdir -p "${MODELS_DIR}/text_encoders"

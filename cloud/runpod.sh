@@ -20,7 +20,6 @@ else
   echo "ComfyUI already set up, skipping setup."
 fi
 
-cd "$COMFY_DIR"
-python main.py --listen 0.0.0.0 --port 8188
+comfy --workspace="$COMFY_DIR" launch -- --listen 0.0.0.0 --port 8188
 echo "ComfyUI exited with code $?. Keeping container alive for debugging."
 exec sleep infinity
