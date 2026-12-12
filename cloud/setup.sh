@@ -1,12 +1,39 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
 export COMFY_DIR="/workspace/comfy"
 export MODELS_DIR="${COMFY_DIR}/models"
 export WORKFLOW_DIR="${COMFY_DIR}/user/default/workflows"
-export MODEL_FAMILY="${MODEL_FAMILY:-moss}"
+export MODEL_FAMILY="${MODEL_FAMILY:-minimax}"
 
-GITHUB_RAW="https://raw.githubusercontent.com/patricksheedy/comfyui-cloud-configs/main"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+hf_download() {
+  local repo="$1"
+  local file="$2"
+  local dest_dir="$3"
+  local expected_bytes="${4:-0}"
+  local dest="${dest_dir}/$(basename "$file")"
+  local url="https://huggingface.co/${repo}/resolve/main/${file}"
+
+  mkdir -p "$dest_dir"
+
+  if [ -f "$dest" ] && [ "$expected_bytes" -gt 0 ]; then
+    local actual_bytes
+    actual_bytes="$(stat -c%s "$dest" 2>/dev/null || echo 0)"
+    if [ "$actual_bytes" -eq "$expected_bytes" ]; then
+      echo "Already downloaded: ${dest}"
+      return 0
+    fi
+  fi
+
+  echo "Downloading ${url} -> ${dest}"
+  local auth_args=()
+  if [ -n "${HF_TOKEN:-}" ]; then
+    auth_args=(-H "Authorization: Bearer ${HF_TOKEN}")
+  fi
+  curl -fSL -C - "${auth_args[@]}" "$url" -o "$dest"
+}
 
 echo "Deploying ${MODEL_FAMILY}"
 
@@ -28,21 +55,16 @@ mkdir -p "${MODELS_DIR}/vae"
 mkdir -p "${MODELS_DIR}/loras"
 mkdir -p "${WORKFLOW_DIR}"
 
-# 3. Resolve Execution Mode (Local Mount vs Remote GitHub)
-LOCAL_MODULE_PATH="/host_files/cloud/modules/${MODEL_FAMILY}.sh"
-REMOTE_MODULE_URL="${GITHUB_RAW}/modules/${MODEL_FAMILY}.sh"
-
-if [ -f "$LOCAL_MODULE_PATH" ]; then
-  echo ">>> [LOCAL MODE] Detected mounted module at: ${LOCAL_MODULE_PATH}"
-  source "$LOCAL_MODULE_PATH"
-else
-  echo ">>> [REMOTE MODE] Fetching module from GitHub: ${REMOTE_MODULE_URL}"
-  if curl --output /dev/null --silent --head --fail "$REMOTE_MODULE_URL"; then
-    source <(curl -sL "$REMOTE_MODULE_URL")
-  else
-    echo "ERROR: Module '${MODEL_FAMILY}' could not be found locally or at ${REMOTE_MODULE_URL}"
-    exit 1
+MODULE_PATH="${SCRIPT_DIR}/modules/${MODEL_FAMILY}.sh"
+if [ -f "$MODULE_PATH" ]; then
+  echo "Loading module: ${MODULE_PATH}"
+  source "$MODULE_PATH"
+  if declare -F install_models >/dev/null; then
+    install_models
   fi
+else
+  echo "ERROR: Module not found at ${MODULE_PATH}"
+  exit 1
 fi
 
 echo "Setup Complete! Launching ComfyUI."
