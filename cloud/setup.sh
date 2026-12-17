@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+set -x
 
 export COMFY_DIR="/workspace/comfy"
 export MODELS_DIR="${COMFY_DIR}/models"
@@ -29,11 +30,14 @@ hf_download() {
   fi
 
   echo "Downloading ${url} -> ${dest}"
+  # Tracing off: xtrace would write the Hugging Face token to the log
+  set +x
   local auth_args=()
   if [ -n "${HF_TOKEN:-}" ]; then
     auth_args=(-H "Authorization: Bearer ${HF_TOKEN}")
   fi
   curl -fSL -C - "${auth_args[@]}" "$url" -o "$dest"
+  set -x
 }
 
 echo "Deploying ${MODEL_FAMILY}"
